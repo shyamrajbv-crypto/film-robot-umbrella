@@ -187,20 +187,25 @@ async function live() {
   requestAnimationFrame(function next(now) { try { const took = now - before; before = now; samples = took > 60 ? Math.max(samples - 1, 1) : Math.min(samples + 1, 6); if (run) t = (t + took / 1000) % story.length; draw(t, samples, Math.floor(t * story.fps)); requestAnimationFrame(next); } catch (e) { note.textContent = e.message; } });
 }
 
-// Record 60s Video button
-const recordBtn = document.createElement("button");
-recordBtn.style = "position: fixed; top: 20px; left: 20px; z-index: 9999; padding: 12px 20px; font-size: 16px; cursor: pointer; background: #4ade8c; color: white; border: none; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.5)";
-recordBtn.textContent = "Record 60s Video";
-document.body.appendChild(recordBtn);
-const progress = document.createElement("span");
-progress.style = "position: fixed; top: 40px; left: 20px; color: #4ade8c; font-family: monospace; font-size: 14px"; document.body.appendChild(progress);
-let recorded = 0;
-const recordedChunks = [];
-const recorder = new MediaRecorder(canvas.captureStream({ video: true, audio: false }), { mimeType: "video/webm" });
-recorder.ondataavailable = e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); progress.textContent = `Recording: ${recorded.toFixed(1)}s / 60s`; };
-recorder.onstart = () => { progress.textContent = "Recording: 0.0s / 60s"; };
-recorder.onstop = () => { const blob = new Blob(recordedChunks, { type: "video/webm" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = "film.webm"; a.click(); URL.revokeObjectURL(url); progress.textContent = "Complete: film.webm downloaded"; recordBtn.textContent = "Record 60s Video"; };
-let animId = null;
-recordBtn.addEventListener("click", () => { if (!animId) { recorded = 0; recordedChunks = []; recorder.start(); animId = setInterval(() => { recorded += 1/24; progress.textContent = `Recording: ${recorded.toFixed(1)}s / 60s`; if (recorded >= 60) { recorder.stop(); clearInterval(animId); animId = null; } }, 1000/24); } else { recorder.stop(); animId = null; } });
+// Record 60s Video button - wrapped in try/catch so 3D scene always starts first
+try {
+  // Show Record button and progress after scene is live
+  const recordBtn = document.createElement("button");
+  recordBtn.style = "position: fixed; top: 20px; left: 20px; z-index: 9999; padding: 12px 20px; font-size: 16px; cursor: pointer; background: #4ade8c; color: white; border: none; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.5)";
+  recordBtn.textContent = "Record 60s Video";
+  document.body.appendChild(recordBtn);
+  const progress = document.createElement("span");
+  progress.style = "position: fixed; top: 40px; left: 20px; color: #4ade8c; font-family: monospace; font-size: 14px"; document.body.appendChild(progress);
+  let recorded = 0;
+  let recordedChunks = [];
+  const recorder = new MediaRecorder(canvas.captureStream(24), { mimeType: "video/webm" });
+  recorder.ondataavailable = e => { if (e.data && e.data.size > 0) recordedChunks.push(e.data); progress.textContent = `Recording: ${recorded.toFixed(1)}s / 60s`; };
+  recorder.onstart = () => { progress.textContent = "Recording: 0.0s / 60s"; };
+  recorder.onstop = () => { const blob = new Blob(recordedChunks, { type: "video/webm" }); const url = URL.createObjectURL(blob); const a = document.createElement("a"); a.href = url; a.download = "film.webm"; a.click(); URL.revokeObjectURL(url); progress.textContent = "Complete: film.webm downloaded"; recordBtn.textContent = "Record 60s Video"; };
+  let animId = null;
+  recordBtn.addEventListener("click", () => { if (!animId) { recorded = 0; recordedChunks = []; recorder.start(); animId = setInterval(() => { recorded += 1/24; progress.textContent = `Recording: ${recorded.toFixed(1)}s / 60s`; if (recorded >= 60) { recorder.stop(); clearInterval(animId); animId = null; } }, 1000/24); } else { recorder.stop(); animId = null; } });
+} catch (e) { note.textContent = e.message; }
+
+// Start the live scene FIRST - so 3D always renders no matter what
 if (!navigator.webdriver) live().catch(e => { note.textContent = e.message; });
 </script>
