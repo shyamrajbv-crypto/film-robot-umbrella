@@ -77,12 +77,14 @@ function walk({ from, to, ground, steps }) {
   };
 
   // Fill positions
+  let leftIdx = 0, rightIdx = 0;
   steps.forEach(([lift, land, along, side], i) => {
     const k = i % 2;
+    const idx = k === 0 ? leftIdx++ : rightIdx++;
     const [x, y, z] = spot(along);
-    all[k][i].p = [x, y, z];
+    all[k][idx].p = [x, y, z];
     // Hip drops HIP_DELAY after foot lands
-    all[k][i].hipHeight = y - 0.03;  // 3cm drop for small robot
+    all[k][idx].hipHeight = y - 0.03;  // 3cm drop for small robot
   });
 
   const foot = (k, t) => {
