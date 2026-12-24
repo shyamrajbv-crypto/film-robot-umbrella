@@ -48,5 +48,5 @@ with sync_playwright() as p:
         data = base64.b64decode(pg.evaluate("([f,n])=>frame(f,n)", [f, n]))
         with open(path + ".tmp", "wb") as o: o.write(data)
         os.replace(path + ".tmp", path); k += 1
-        if k % 25 == 0: print(f, f"{(time.time()-t)/k:.2f}s/frame", flush=True)
+        print(f, f"{(time.time()-t)/max(k,1):.2f}s/frame", flush=True)
     print(f"done {k} frames {(time.time()-t)/max(k,1):.2f}s/frame"); b.close()
