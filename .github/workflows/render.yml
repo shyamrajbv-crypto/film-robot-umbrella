@@ -6,11 +6,15 @@ on:
       samples:
         description: 'Samples per frame (8 storyboard, 16 draft, 48+ final)'
         required: false
-        default: '48'
+        default: '8'
       frames:
         description: 'Frame list (e.g. 0,48,96 or 192 for all)'
         required: false
-        default: '192'
+        default: '0,5,10,15,20,22,25,30,34,38,44,48,52,56,60'
+      stage:
+        description: 'storyboard | final'
+        required: false
+        default: 'storyboard'
 
 jobs:
   render:
@@ -28,7 +32,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg chromium-browser
+          sudo apt-get install -y ffmpeg
 
       - name: Install Python dependencies
         run: |
@@ -37,24 +41,39 @@ jobs:
 
       - name: Render still frames
         run: |
-          python scripts/render.py index.html stills 360 640 ${{ github.event.inputs.samples || 48 }} ${{ github.event.inputs.frames || 192 }}
+          python scripts/render.py index.html stills 360 640 ${{ github.event.inputs.samples }} ${{ github.event.inputs.frames }} --cpu
 
-      - name: Build sound bed
+      - name: Make storyboard sheet
+        if: github.event.inputs.stage == 'storyboard'
         run: |
-          python scripts/mix.py voice.wav bed.wav mix.wav
-
-      - name: Encode video
-        run: |
-          python scripts/film.py stills film.mp4 24 mix.wav
-
-      - name: Upload video artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: film-video
-          path: film-robot-umbrella/film.mp4
+          python scripts/sheet.py stills sheet.jpg 4
 
       - name: Upload stills artifact
         uses: actions/upload-artifact@v4
         with:
           name: film-stills
-          path: film-robot-umbrella/stills/
+          path: stills/
+
+      - name: Upload sheet artifact
+        if: github.event.inputs.stage == 'storyboard'
+        uses: actions/upload-artifact@v4
+        with:
+          name: film-sheet
+          path: sheet.jpg
+
+      - name: Build sound bed
+        if: github.event.inputs.stage == 'final'
+        run: |
+          python scripts/mix.py voice.wav bed.wav mix.wav
+
+      - name: Encode video
+        if: github.event.inputs.stage == 'final'
+        run: |
+          python scripts/film.py stills film.mp4 24 mix.wav
+
+      - name: Upload video artifact
+        if: github.event.inputs.stage == 'final'
+        uses: actions/upload-artifact@v4
+        with:
+          name: film-video
+          path: film.mp4
