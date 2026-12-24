@@ -1,0 +1,190 @@
+<!doctype html>
+<!-- The camera and the film stock. You rarely change this file: the look is in world.glsl, the movement is in story.js.
+     A small live view (experimental, very slow in a normal Chrome window on Windows): run  python -m http.server 8000
+     in this folder and open http://localhost:8000 (space = pause). It loads again by itself when a file changes.
+     Render it: python scripts/render.py starter/index.html frames 1280 720 48 192 -->
+<meta charset="utf-8"><title>Film starter</title><link rel="icon" href="data:,">
+<style>body{margin:0;height:100vh;background:#000;display:grid;place-items:center}canvas{max-width:100vw;max-height:100vh;width:100vw;object-fit:contain}
+pre{position:fixed;inset:0 auto auto 0;margin:0;padding:12px;color:#fc6;font:14px/1.5 monospace;white-space:pre-wrap}</style>
+<canvas id="screen"></canvas><pre id="note"></pre>
+
+<script type="x-shader" id="camera">
+uniform vec2 uRes, uShift; uniform vec3 uCam, uLook; uniform float uMap, uExpose, uLens, uFocus, uBlur, uSample, uFrame;
+out vec4 result;
+
+// Random numbers that fill the space evenly, so the noise is gone after few samples.
+int turn = 0; const float STEP[8] = float[](.7549, .5698, .6180, .4142, .7321, .2361, .6458, .3166);
+float rnd() { turn++; return fract(hash(ivec3(gl_FragCoord.xy, turn * 97 + int(uFrame) * 13)) + uSample * STEP[turn & 7]); }
+
+vec2 march(vec3 o, vec3 d, float far, int steps) {
+  float t = .002; vec2 h;
+  for (int i = 0; i < steps && t < far; i++) { h = map(o + d * t); if (h.x < .0006 * (1. + t)) return vec2(t, h.y); t += h.x; }
+  return vec2(min(t, far), t < far ? h.y : 0.);
+}
+float shadow(vec3 p, vec3 light) {
+  vec3 d = light - p; float far = length(d); d /= far; gShadow = true;
+  float t = .012, s = 1.; for (int i = 0; i < 40 && t < far; i++) { float h = map(p + d * t).x; if (h < .001) { s = 0.; break; } t += max(h, .006); }
+  gShadow = false; return s;
+}
+vec3 normal(vec3 p, float t) {
+  vec3 n = vec3(0); float e = .0006 + .0007 * t;
+  for (int i = 0; i < 4; i++) { vec3 k = .5773 * (2. * vec3((((i + 3) >> 1) & 1), ((i >> 1) & 1), (i & 1)) - 1.); n += k * map(p + k * e).x; }
+  return normalize(n);
+}
+vec3 around(vec3 n) { float z = 1. - 2. * rnd(), a = 6.2832 * rnd(); return normalize(n * 1.001 + vec3(sqrt(1. - z * z) * vec2(cos(a), sin(a)), z)); }
+
+void main() {
+  if (uMap > 0.) { result = vec4(ground((gl_FragCoord.xy / 256. - .5) * uMap)); return; }   // a picture of the height of the ground, for story.js
+  vec2 uv = (2. * (gl_FragCoord.xy + uShift) - uRes) / uRes.y;
+  vec3 f = normalize(uLook - uCam), r = normalize(cross(f, vec3(0, 1, 0))), u = cross(r, f), d = normalize(uv.x * r + uv.y * u + uLens * f);
+  vec3 sharp = uCam + d * uFocus / dot(d, f); float a = 6.2832 * rnd(), q = uBlur * sqrt(rnd());
+  vec3 o = uCam + q * (cos(a) * r + sin(a) * u), sum = vec3(0), k = vec3(1), lamp = lampColor(); d = normalize(sharp - o);
+
+  bool mirror = true;
+  for (int bounce = 0; bounce < 2; bounce++) {                                   // 0 = what the camera sees, 1 = light that comes back from other things
+    float far = bounce == 0 ? 24. : 7.; vec2 hit = march(o, d, far, bounce == 0 ? 220 : 50); float t = hit.x, clear = exp(-t * FOG);
+    if (bounce == 0) {
+      sum += sparks(o, d, t);
+      // Light in the fog: pick one point near the lamp on this line, and ask if the lamp sees it.
+      float near = dot(uLight - o, d), D = length(o + d * near - uLight) + .02, A = atan(-near / D), B = atan((t - near) / D), s = near + D * tan(mix(A, B, rnd()));
+      sum += lamp * FOG * .035 * (B - A) / D * exp(-s * FOG) * shadow(o + d * s, uLight);
+    }
+    sum += k * sky(d) * (1. - clear); k *= clear;
+    if (hit.y < .5) { sum += k * sky(d); break; }
+    vec3 p = o + d * t, n = normal(p, t); Mat m = material(p, n, hit.y); n = m.n;
+    if (mirror) sum += k * min(m.emit, bounce == 0 ? vec3(99) : vec3(6));
+
+    // the lamp: soft shadow, light through thin things, a wet highlight
+    vec3 l = uLight + .07 * around(vec3(0)) - p; float r2 = dot(l, l) + .015; l /= sqrt(dot(l, l));
+    float face = dot(n, l), wrap = .35 * m.thin, lit = max((face + wrap) / (1. + wrap), 0.) / (1. + wrap), back = m.thin * max(-face, 0.) * .55;
+    if (lit + back > 0.) {
+      float seen = shadow(p + n * .012 * sign(face + .001), uLight + .06 * around(vec3(0))); vec3 h = normalize(l - d); float g = m.rough * m.rough + .002, nh = max(dot(n, h), 0.), v = nh * nh * (g * g - 1.) + 1.;
+      vec3 light = lamp / r2; vec3 soft = mix(vec3(1), vec3(1.15, .85, .7), m.thin * smoothstep(.5, .0, face));
+      sum += k * min(light * m.color * soft * (lit * seen + back * mix(.35, 1., seen)) / 3.1416, vec3(bounce == 0 ? 20. : 1.2));
+      if (m.rough > .1) sum += k * min(light * seen * max(face, 0.) * m.wet * g * g / (3.1416 * v * v) * .3, vec3(8));
+    }
+    // where does this point get the rest of its light: from a mirror direction, or from everywhere
+    float fresnel = m.wet + (1. - m.wet) * pow(1. - max(dot(n, -d), 0.), 5.) * max(1. - m.rough * 1.2, 0.), pick = clamp(fresnel * 1.5, .12, .85);
+    mirror = rnd() < pick;
+    if (mirror) { k *= fresnel / pick; d = normalize(reflect(d, n) + m.rough * m.rough * around(vec3(0))); mirror = m.rough <= .3; }
+    else { k *= m.color / (1. - pick); d = around(n); }
+    if (dot(d, n) < 0.) d = reflect(d, n);
+    o = p + n * .006;
+  }
+  result = vec4(min(sum * uExpose, vec3(40)), 1);
+}
+</script>
+
+<script type="x-shader" id="print">
+uniform sampler2D uPicture; uniform vec2 uRes; uniform float uFrame;
+out vec4 result;
+float dice(vec2 p) { uvec2 q = uvec2(p) * uvec2(1597334677u, 3812015801u); uint n = (q.x ^ q.y ^ uint(uFrame) * 2798796415u) * 2246822519u; n ^= n >> 15; n *= 3266489917u; return float(n >> 8) / 16777216.; }
+void main() {
+  vec2 uv = gl_FragCoord.xy / uRes; vec4 c = texelFetch(uPicture, ivec2(gl_FragCoord.xy), 0); vec3 x = c.rgb / c.a, glow = vec3(0); float all = 0.;
+  for (int l = 1; l < 7; l++) for (int i = 0; i < 9; i++) {                      // soft glow: the same picture, smaller and smaller
+    float lod = max(float(l) + log2(uRes.y / 720.), 0.), w = float((2 - abs(i % 3 - 1)) * (2 - abs(i / 3 - 1))); vec4 g = textureLod(uPicture, uv + vec2(i % 3 - 1, i / 3 - 1) * exp2(lod) / uRes, lod); glow += w * g.rgb / g.a; all += w;
+  }
+  x = mix(x, glow / all * vec3(1.15, .95, .85), .16);
+  vec2 v = (uv - .5) * vec2(uRes.x / uRes.y, 1.); x *= 1. / pow(1. + .42 * dot(v, v), 2.);                                                                   // vignette
+  x = mat3(.59719, .076, .0284, .35458, .90834, .13383, .04823, .01566, .83777) * x * 1.25;                                                                  // filmic curve (ACES fit by Stephen Hill)
+  x = (x * (x + .0245786) - .000090537) / (x * (.983729 * x + .432951) + .238081);
+  x = clamp(mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602) * x, 0., 1.);
+  x = pow(x, vec3(1. / 2.2)); x = mix(x, x * x * (3. - 2. * x), .30) + vec3(.004, .008, .016) * (1. - x);
+  x += (dice(gl_FragCoord.xy) + dice(gl_FragCoord.xy + 311.) - 1.) * .022 * (1.2 - x);                                                                          // grain
+  result = vec4(x, 1);
+}
+</script>
+
+<script type="module">
+const canvas = document.getElementById("screen"), note = document.getElementById("note");
+const gl = canvas.getContext("webgl2", { powerPreference: "high-performance", preserveDrawingBuffer: true, antialias: false });
+let camera, print, target, picture, story, pose;
+
+// An error message with the name of the file, the line, and the text of that line.
+function program(...files) {
+  const make = (type, text) => { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); return s; };
+  const text = files.map((f, i) => `#line ${f.line} ${i}\n${f.text}\n`).join("");
+  const v = make(gl.VERTEX_SHADER, "#version 300 es\nvoid main(){gl_Position=vec4(vec2(gl_VertexID%2,gl_VertexID/2)*4.-1.,0,1);}");
+  const s = make(gl.FRAGMENT_SHADER, "#version 300 es\nprecision highp float; precision highp int;\n" + text), p = gl.createProgram();
+  gl.attachShader(p, v); gl.attachShader(p, s); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error("Shader error\n" + (gl.getShaderInfoLog(s) || gl.getProgramInfoLog(p)).replace(/ERROR: (\d+):(\d+):(.*)/g,
+    (_, f, l, what) => files[f] ? `${files[f].name} line ${l}:${what}\n    ${(files[f].text.split("\n")[l - files[f].line] || "").trim().slice(0, 160)}` : what));
+  const place = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; place[n] = gl.getUniformLocation(p, n); }
+  return { p, place };
+}
+// pose() in story.js returns {glow: 1, cam: [x,y,z]}. The shaders receive uGlow, uCam.
+function send(prog, values) {
+  for (const [name, x] of Object.entries(values)) {
+    if (name == "feet") continue;                                                // only for motion.json
+    const a = [x].flat(), at = prog.place["u" + name[0].toUpperCase() + name.slice(1)];
+    if (!a.every(Number.isFinite)) throw Error(`story.js: "${name}" is not a number: ${a}`);
+    if (at) a.length == 9 ? gl.uniformMatrix3fv(at, false, a) : gl[`uniform${a.length}fv`](at, a);
+  }
+}
+const read = async (file, must = true) => { const r = await fetch(file, { cache: "no-store" }); if (r.ok) return (await r.text()).replace(/\r/g, ""); if (must) throw Error("Cannot read " + file); };
+
+// ground(x, z) of world.glsl for story.js, inside a square of this size around 0,0.
+function heights(size) {
+  const buffer = gl.createRenderbuffer(), t = gl.createFramebuffer(), o = new Float32Array(256 * 256 * 4);
+  gl.bindRenderbuffer(gl.RENDERBUFFER, buffer); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA32F, 256, 256);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, t); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, buffer);
+  gl.viewport(0, 0, 256, 256); gl.useProgram(camera.p); send(camera, { map: size }); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, 256, 256, gl.RGBA, gl.FLOAT, o);
+  return (x, z) => {
+    const u = (x / size + .5) * 256 - .5, v = (z / size + .5) * 256 - .5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
+    if (i < 0 || j < 0 || i > 254 || j > 254) throw Error(`story.js asks for the ground at ${x}, ${z}. That is outside the ${size} x ${size} map in index.html.`);
+    const h = (i, j) => o[(j * 256 + i) * 4]; return (h(i, j) * (1 - a) + h(i + 1, j) * a) * (1 - b) + (h(i, j + 1) * (1 - a) + h(i + 1, j + 1) * a) * b;
+  };
+}
+
+window.init = async (w, h) => {
+  if (!gl?.getExtension("EXT_color_buffer_float")) throw Error("This browser has no WebGL2 with float pictures.");
+  const start = performance.now(), html = await read(location.href), part = id => { const text = document.getElementById(id).textContent; return { name: "index.html", text, line: html.slice(0, html.indexOf(text)).split("\n").length }; };
+  camera = program({ name: "world.glsl", text: await read("world.glsl"), line: 1 }, part("camera")); print = program(part("print"));
+  canvas.width = w; canvas.height = h; picture = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, picture);
+  gl.texStorage2D(gl.TEXTURE_2D, Math.floor(Math.log2(Math.max(w, h))) + 1, gl.RGBA16F, w, h);
+  for (const [k, v] of [["MIN_FILTER", "LINEAR_MIPMAP_LINEAR"], ["MAG_FILTER", "LINEAR"], ["WRAP_S", "CLAMP_TO_EDGE"], ["WRAP_T", "CLAMP_TO_EDGE"]]) gl.texParameteri(gl.TEXTURE_2D, gl["TEXTURE_" + k], gl[v]);
+  target = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, target); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, picture, 0);
+  const ground = heights(16);
+  const words = await read("voice.words.json", false);
+  story = await import("./story.js?" + Date.now()); pose = story.start(ground, words ? JSON.parse(words) : []);
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  return `${w}x${h}, ${info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "unknown graphics card"}, ready in ${((performance.now() - start) / 1000).toFixed(1)} s`;
+};
+
+const halton = (i, b) => { let f = 1, r = 0; for (i++; i; i = Math.floor(i / b)) r += (f /= b) * (i % b); return r; };
+const stopped = "The graphics card stopped (it was too busy). Start the render again: finished frames are kept.";
+let work = 0;
+function draw(t, samples, number) {
+  const w = canvas.width, h = canvas.height;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(camera.p); send(camera, { map: 0, res: [w, h], frame: number }); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.enable(gl.SCISSOR_TEST);
+  for (let s = 0; s < samples; s++) {                                            // every sample is a little later (motion blur over half a frame) and a little to the side (soft edges)
+    send(camera, { ...pose(t + (s + .5) / samples * .5 / story.fps), sample: s, shift: [halton(s, 2) - .5, halton(s, 3) - .5] });
+    for (let y = 0; y < h; y += 180) {
+      gl.scissor(0, y, w, 180); gl.drawArrays(gl.TRIANGLES, 0, 3);
+      // Small pieces, and wait for each one: Windows stops a graphics card that works longer than 2 seconds without an answer.
+      if ((work += w * 180) > 3e5) { gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4)); work = 0; }
+    }
+  }
+  if (gl.isContextLost()) throw Error(stopped);
+  gl.disable(gl.BLEND); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.useProgram(print.p); send(print, { res: [w, h], frame: number }); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+window.frame = (i, samples) => {
+  draw(i / story.fps, samples, i); const jpg = canvas.toDataURL("image/jpeg", .95), p = new Uint8Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, p); if (gl.isContextLost() || !p[3]) throw Error(stopped);   // a stopped card reads nothing: never save the old picture
+  return jpg.split(",")[1];
+};
+window.motion = count => ({ fps: story.fps, frames: Array.from({ length: count || Math.round(story.length * story.fps) }, (_, i) => { const { cam, look, feet } = pose(i / story.fps); return { cam, look, feet }; }) });
+
+// Live, small and quick, when a person opens the page. render.py calls init() and frame() itself.
+async function live() {
+  if (location.protocol == "file:") throw Error("The browser may not read world.glsl from a double click.\nRun this in the folder of the film:\n\n    python -m http.server 8000\n\nand open http://localhost:8000");
+  const stamp = async () => (await Promise.all(["world.glsl", "story.js", "index.html"].map(async f => (await fetch(f, { method: "HEAD", cache: "no-store" })).headers.get("last-modified")))).join();
+  const first = await stamp(); setInterval(async () => { if (await stamp().catch(() => first) != first) location.reload(); }, 1000);
+  note.textContent = "Loading... If nothing comes on Windows, open this page with\n\n    chrome --use-angle=vulkan --user-data-dir=%TEMP%\\film-view " + location.href; await init(640, 360); note.textContent = "";
+  let t = 0, samples = 3, before = performance.now(), run = true; addEventListener("keydown", e => { if (e.code == "Space") run = !run; });
+  requestAnimationFrame(function next(now) { try { const took = now - before; before = now; samples = took > 60 ? Math.max(samples - 1, 1) : Math.min(samples + 1, 6); if (run) t = (t + took / 1000) % story.length; draw(t, samples, Math.floor(t * story.fps)); requestAnimationFrame(next); } catch (e) { note.textContent = e.message; } });
+}
+if (!navigator.webdriver) live().catch(e => { note.textContent = e.message; });
+</script>

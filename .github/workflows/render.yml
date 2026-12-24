@@ -1,0 +1,60 @@
+name: Render film
+
+on:
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: 'Samples per frame (8 storyboard, 16 draft, 48+ final)'
+        required: false
+        default: '48'
+      frames:
+        description: 'Frame list (e.g. 0,48,96 or 192 for all)'
+        required: false
+        default: '192'
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg chromium-browser
+
+      - name: Install Python dependencies
+        run: |
+          pip install playwright pillow numpy
+          playwright install chromium --with-deps
+
+      - name: Render still frames
+        run: |
+          python scripts/render.py index.html stills 360 640 ${{ github.event.inputs.samples || 48 }} ${{ github.event.inputs.frames || 192 }}
+
+      - name: Build sound bed
+        run: |
+          python scripts/mix.py voice.wav bed.wav mix.wav
+
+      - name: Encode video
+        run: |
+          python scripts/film.py stills film.mp4 24 mix.wav
+
+      - name: Upload video artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: film-video
+          path: film-robot-umbrella/film.mp4
+
+      - name: Upload stills artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: film-stills
+          path: film-robot-umbrella/stills/
