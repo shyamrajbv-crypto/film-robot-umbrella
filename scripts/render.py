@@ -14,7 +14,26 @@ class Q(http.server.SimpleHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Q, directory=os.path.dirname(page)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 with sync_playwright() as p:
-    b = p.chromium.launch(headless=True, args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-sandbox"] if cpu else ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-sandbox"])
+    # GPU mode: hardware EGL on T4; CPU mode: SwiftShader
+    if cpu:
+        gpu_args = ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl",
+                    "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--no-sandbox"]
+        print("🔍 SwiftShader mode: rendering without GPU acceleration", flush=True)
+    else:
+        gpu_args = ["--use-gl=angle", "--use-angle=gl-egl", "--enable-webgl",
+                    "--ignore-gpu-blocklist", "--no-sandbox"]
+        # Fail-fast: check WebGL renderer and abort on SwiftShader/llvmpipe
+        try:
+            renderer = pg.evaluate("()=>getParameter('UNMASKED_RENDERER_WEBGL')", [])
+            renderer_str = str(renderer)
+            if "SwiftShader" in renderer_str or "llvmpipe" in renderer_str:
+                print(f"❌ WebGL renderer detected: {renderer_str} — aborting (need real GPU, not SwiftShader/llvmpipe)")
+                b.close()
+                sys.exit(1)
+            print(f"✅ WebGL renderer: {renderer_str} — proceeding with hardware GPU", flush=True)
+        except Exception as e:
+            print(f"⚠️ Could not check WebGL renderer: {e}, proceeding anyway", flush=True)
+    b = p.chromium.launch(headless=True, args=gpu_args)
     pg = b.new_page(); pg.set_default_timeout(0)
     noise = lambda m: "GPU stall" in m.text or "voice.words.json" in m.location.get("url", "")   # a film without a voice is fine
     pg.on("console", lambda m: noise(m) or print("console", m.text[:1500]))
