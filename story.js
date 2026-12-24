@@ -193,6 +193,8 @@ const camera = t => {
 // ---------- RETURN POSE FUNCTION ----------
 export function start(ground, words) {
   // No voice: word() returns fallbacks
+  // Initialize walk: robot walks from shot 5 (fixing) to shot 6 (light returns)
+  const { middle, foot, drop } = walk({ from: walkFrom, to: walkTo, ground: 0, steps: footSteps });
 
   return function pose(t) {
     const c = camera(t);
