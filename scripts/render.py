@@ -14,7 +14,7 @@ class Q(http.server.SimpleHTTPRequestHandler):
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Q, directory=os.path.dirname(page)))
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 with sync_playwright() as p:
-    b = p.chromium.launch(channel="chrome", headless=True, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-gpu-watchdog"] if cpu else ["--use-angle=" + ("metal" if sys.platform == "darwin" else "vulkan"), "--enable-gpu", "--ignore-gpu-blocklist", "--force_high_performance_gpu", "--disable-gpu-watchdog"])
+    b = p.chromium.launch(headless=True, args=["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"] if cpu else ["--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--enable-unsafe-swiftshader", "--disable-gpu-sandbox", "--disable-gpu-watchdog"])
     pg = b.new_page(); pg.set_default_timeout(0)
     noise = lambda m: "GPU stall" in m.text or "voice.words.json" in m.location.get("url", "")   # a film without a voice is fine
     pg.on("console", lambda m: noise(m) or print("console", m.text[:1500]))
